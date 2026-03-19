@@ -65,6 +65,8 @@ and report back at each step.
 - Git
 - [Ollama](https://ollama.com) *(optional — for vector/semantic search)*
 
+> **Windows:** PKS compiles and runs on Windows. The `--daemon` mode (Unix IPC socket) is not supported, but `--stdio` (MCP) and all CLI commands work fully. See the [Windows build note](#1-clone-and-build) below.
+
 ---
 
 ## Install
@@ -82,6 +84,21 @@ The binary will be at `target/release/pks`. Optionally install globally:
 ```bash
 cargo install --path .
 ```
+
+<details>
+<summary><strong>Windows — PATH and build notes</strong></summary>
+
+If `rustc` is installed but not found in your current shell session, reload the PATH:
+
+```powershell
+# PowerShell
+$env:PATH += ";$env:USERPROFILE\.cargo\bin"
+rustc --version
+```
+
+After `cargo install`, the binary is at `%USERPROFILE%\.cargo\bin\pks.exe`. Use `where pks` (not `which`) to confirm the path.
+
+</details>
 
 ### 2. Configure your IDE
 
@@ -174,6 +191,32 @@ Add to `.vscode/mcp.json`:
 </details>
 
 <details>
+<summary><strong>Windows (Antigravity / Claude Code / Cursor)</strong></summary>
+
+After `cargo install --path .`, the binary is at `%USERPROFILE%\.cargo\bin\pks.exe`.
+
+Use `where pks` to confirm the full path, then add to your MCP config (note: double backslashes in JSON):
+
+```json
+{
+  "mcpServers": {
+    "pks": {
+      "command": "C:\\Users\\<you>\\.cargo\\bin\\pks.exe",
+      "args": ["--stdio"],
+      "env": {
+        "PKS_VAULTS_DIR": "C:\\Users\\<you>\\Projects",
+        "PKS_EMBEDDING_PROVIDER": "none"
+      }
+    }
+  }
+}
+```
+
+> `PKS_EMBEDDING_PROVIDER=none` disables Ollama. Remove it once you have Ollama installed.
+
+</details>
+
+<details>
 <summary><strong>Linux / systemd or macOS / launchd (persistent daemon)</strong></summary>
 
 See [`deploy/README.md`](deploy/README.md) for service installation that survives reboots.
@@ -221,13 +264,14 @@ ollama pull nomic-embed-text
 ```bash
 pks init [path]          # Initialize PKS in a Git repo
 pks refresh [path]       # Re-index a vault
-pks search "<query>"     # Search from the terminal
 pks status               # Show indexer status
 pks doctor               # Diagnose configuration issues
 pks hook-post-commit     # Run the post-commit hook manually
 pks --stdio              # Start as MCP stdio server (used by IDEs)
-pks --daemon             # Start as background daemon
+pks --daemon             # Start as background daemon (Unix only)
 ```
+
+> **Note:** `pks search` is not available as a CLI command. Use the `search_knowledge_vault` MCP tool from your IDE agent instead.
 
 ---
 
@@ -255,11 +299,17 @@ rustc --version
 git --version
 ```
 
-If `rustc` is missing:
+If `rustc` is not found:
 
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-source "$HOME/.cargo/env"
+- **Linux/macOS:** `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y` then `source "$HOME/.cargo/env"`
+- **Windows (PowerShell):** `winget install --id Rustlang.Rustup -e --accept-source-agreements`
+
+If `rustc` is installed but not found (PATH not reloaded):
+
+```powershell
+# Windows — reload for the current session
+$env:PATH += ";$env:USERPROFILE\.cargo\bin"
+rustc --version
 ```
 
 **Step 2 — Clone and build**
@@ -268,8 +318,18 @@ source "$HOME/.cargo/env"
 git clone https://github.com/sbihaiko/pks.git
 cd pks
 cargo build --release
+```
+
+On **Linux/macOS**, verify the binary:
+```bash
 ls -lh target/release/pks
 ```
+On **Windows**, verify:
+```powershell
+Get-Item target\release\pks.exe | Select-Object Name, Length
+```
+
+If the build fails on Windows with `no method named 'accept_loop'`, this is a known platform-gating issue — it is fixed in the main branch. Pull the latest commits and retry.
 
 **Step 3 — Install globally**
 
@@ -279,13 +339,15 @@ cargo install --path .
 
 **Step 4 — Configure MCP**
 
-Add the stdio server block to the project's `.mcp.json`. Replace `<PKS_BINARY>` with the absolute path to the binary (`which pks` after step 3) and `<VAULTS_DIR>` with the root directory of the user's projects:
+Add the stdio server block to the project's MCP config file. Replace `<PKS_BINARY>` with the absolute path to the installed binary and `<VAULTS_DIR>` with the root directory of the user's projects:
+
+- **Linux/macOS:** run `which pks` to get the binary path (typically `~/.cargo/bin/pks`)
+- **Windows:** run `where pks` to get the binary path (typically `C:\Users\<you>\.cargo\bin\pks.exe`); use double backslashes in JSON strings
 
 ```json
 {
   "mcpServers": {
     "pks": {
-      "type": "stdio",
       "command": "<PKS_BINARY>",
       "args": ["--stdio"],
       "env": {
@@ -306,11 +368,26 @@ If output shows `⚠ PKS já inicializado`, run `pks init --force` instead.
 
 **Step 6 — Verify**
 
+Run `pks doctor` and confirm all lines show `[OK]`:
+
 ```bash
-pks search "test query"
+pks doctor
 ```
 
-Report the result count and `RepoId` to the user.
+Then verify the MCP stdio server responds correctly:
+
+```bash
+# Linux/macOS
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}' | pks --stdio
+
+# Windows (PowerShell)
+'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}' | pks --stdio
+```
+
+Expected: a JSON response containing `"protocolVersion":"2024-11-05"` and `"serverInfo"`.
+Report the `serverInfo.version` and whether `pks doctor` shows all `[OK]` to the user.
+
+> **Note:** `pks search` is not available as a CLI command. In-IDE search works via the `search_knowledge_vault` MCP tool automatically once the server is configured.
 
 ---
 
